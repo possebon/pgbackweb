@@ -21,4 +21,5 @@ func MountRouter(
 
 	parent.GET("", h.indexPageHandler)
 	parent.GET("/list", h.listRestorationsHandler)
+	parent.POST("/:restorationID/cancel", h.cancelRestorationHandler)
 }

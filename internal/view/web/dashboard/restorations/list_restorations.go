@@ -73,7 +73,12 @@ func listRestorations(
 	for _, restoration := range restorations {
 		trs = append(trs, nodx.Tr(
 			nodx.Td(
+				nodx.Class("flex gap-1"),
 				showRestorationButton(restoration),
+				nodx.If(
+					restoration.Status == "running",
+					cancelRestorationButton(restoration),
+				),
 			),
 			nodx.Td(component.StatusBadge(restoration.Status)),
 			nodx.Td(component.SpanText(restoration.BackupName)),

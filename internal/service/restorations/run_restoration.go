@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/eduardolat/pgbackweb/internal/database/dbgen"
@@ -11,18 +12,35 @@ import (
 	"github.com/google/uuid"
 )
 
-// RunRestoration runs a backup restoration
+// RunRestoration runs a backup restoration with a 2 hour timeout
 func (s *Service) RunRestoration(
 	ctx context.Context,
 	executionID uuid.UUID,
 	databaseID uuid.NullUUID,
 	connString string,
 ) error {
+	// Create a timeout context for the entire restoration operation (2 hours max)
+	// This prevents restorations from running indefinitely
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+	defer cancel()
+
 	updateRes := func(params dbgen.RestorationsServiceUpdateRestorationParams) error {
+		// Use background context for database updates to ensure they complete even if main context is cancelled
+		updateCtx, updateCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer updateCancel()
 		_, err := s.dbgen.RestorationsServiceUpdateRestoration(
-			ctx, params,
+			updateCtx, params,
 		)
 		return err
+	}
+
+	// Helper to truncate error messages to prevent overwhelming the database
+	truncateError := func(err error) string {
+		errMsg := err.Error()
+		if len(errMsg) > 5000 {
+			return errMsg[:5000] + "\n... (error message truncated due to size)"
+		}
+		return errMsg
 	}
 
 	logError := func(err error) {
@@ -53,7 +71,7 @@ func (s *Service) RunRestoration(
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}
@@ -64,7 +82,7 @@ func (s *Service) RunRestoration(
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}
@@ -75,7 +93,7 @@ func (s *Service) RunRestoration(
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}
@@ -87,7 +105,7 @@ func (s *Service) RunRestoration(
 			return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 				ID:         res.ID,
 				Status:     sql.NullString{Valid: true, String: "failed"},
-				Message:    sql.NullString{Valid: true, String: err.Error()},
+				Message:    sql.NullString{Valid: true, String: truncateError(err)},
 				FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 			})
 		}
@@ -100,7 +118,7 @@ func (s *Service) RunRestoration(
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}
@@ -111,7 +129,7 @@ func (s *Service) RunRestoration(
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}
@@ -124,20 +142,20 @@ func (s *Service) RunRestoration(
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}
 
 	err = s.ints.PGClient.RestoreZip(
-		pgVersion, connString, isLocal, zipURLOrPath,
+		ctx, pgVersion, connString, isLocal, zipURLOrPath,
 	)
 	if err != nil {
 		logError(err)
 		return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 			ID:         res.ID,
 			Status:     sql.NullString{Valid: true, String: "failed"},
-			Message:    sql.NullString{Valid: true, String: err.Error()},
+			Message:    sql.NullString{Valid: true, String: truncateError(err)},
 			FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		})
 	}

@@ -3,6 +3,7 @@ package postgres
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -220,12 +221,13 @@ func (c *Client) DumpZip(
 //
 // The ZIP file must contain a dump.sql file with the SQL dump to restore.
 //
+//   - ctx: context for timeout and cancellation
 //   - version: PostgreSQL version to use for the restore
 //   - connString: connection string to the database
 //   - isLocal: whether the ZIP file is local or a URL
 //   - zipURLOrPath: URL or path to the ZIP file
 func (Client) RestoreZip(
-	version PGVersion, connString string, isLocal bool, zipURLOrPath string,
+	ctx context.Context, version PGVersion, connString string, isLocal bool, zipURLOrPath string,
 ) error {
 	workDir, err := os.MkdirTemp("", "pbw-restore-*")
 	if err != nil {
@@ -236,17 +238,23 @@ func (Client) RestoreZip(
 	dumpPath := strutil.CreatePath(true, workDir, "dump.sql")
 
 	if isLocal {
-		cmd := exec.Command("cp", zipURLOrPath, zipPath)
+		cmd := exec.CommandContext(ctx, "cp", zipURLOrPath, zipPath)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("restore operation cancelled or timed out: %w", ctx.Err())
+			}
 			return fmt.Errorf("error copying ZIP file to temp dir: %s", output)
 		}
 	}
 
 	if !isLocal {
-		cmd := exec.Command("wget", "--no-verbose", "-O", zipPath, zipURLOrPath)
+		cmd := exec.CommandContext(ctx, "wget", "--no-verbose", "-O", zipPath, zipURLOrPath)
 		output, err := cmd.CombinedOutput()
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("restore operation cancelled or timed out: %w", ctx.Err())
+			}
 			return fmt.Errorf("error downloading ZIP file: %s", output)
 		}
 	}
@@ -255,9 +263,12 @@ func (Client) RestoreZip(
 		return fmt.Errorf("zip file not found: %s", zipPath)
 	}
 
-	cmd := exec.Command("unzip", "-o", zipPath, "dump.sql", "-d", workDir)
+	cmd := exec.CommandContext(ctx, "unzip", "-o", zipPath, "dump.sql", "-d", workDir)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("restore operation cancelled or timed out: %w", ctx.Err())
+		}
 		return fmt.Errorf("error unzipping ZIP file: %s", output)
 	}
 
@@ -265,12 +276,20 @@ func (Client) RestoreZip(
 		return fmt.Errorf("dump.sql file not found in ZIP file: %s", zipPath)
 	}
 
-	cmd = exec.Command(version.Value.PSQL, connString, "-f", dumpPath)
+	cmd = exec.CommandContext(ctx, version.Value.PSQL, connString, "-f", dumpPath)
 	output, err = cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("restore operation cancelled or timed out: %w", ctx.Err())
+		}
+		// Limit error message size to prevent database overwhelm (max 10KB)
+		errorMsg := string(output)
+		if len(errorMsg) > 10000 {
+			errorMsg = errorMsg[:10000] + "\n... (error message truncated, too large)"
+		}
 		return fmt.Errorf(
 			"error running psql v%s command: %s",
-			version.Value.Version, output,
+			version.Value.Version, errorMsg,
 		)
 	}
 

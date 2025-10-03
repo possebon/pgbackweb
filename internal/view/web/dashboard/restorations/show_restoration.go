@@ -5,6 +5,7 @@ import (
 	"github.com/eduardolat/pgbackweb/internal/util/timeutil"
 	"github.com/eduardolat/pgbackweb/internal/view/web/component"
 	nodx "github.com/nodxdev/nodxgo"
+	htmx "github.com/nodxdev/nodxgo-htmx"
 	lucide "github.com/nodxdev/nodxgo-lucide"
 )
 
@@ -89,6 +90,24 @@ func showRestorationButton(
 		nodx.Class("inline-block tooltip tooltip-right"),
 		nodx.Data("tip", "Show details"),
 		mo.HTML,
+		button,
+	)
+}
+
+func cancelRestorationButton(
+	restoration dbgen.RestorationsServicePaginateRestorationsRow,
+) nodx.Node {
+	button := nodx.Button(
+		nodx.Class("btn btn-square btn-sm btn-ghost text-error"),
+		htmx.HxPost("/dashboard/restorations/"+restoration.ID.String()+"/cancel"),
+		htmx.HxConfirm("Are you sure you want to cancel this restoration?"),
+		htmx.HxDisabledELT("this"),
+		lucide.XCircle(),
+	)
+
+	return nodx.Div(
+		nodx.Class("inline-block tooltip tooltip-right"),
+		nodx.Data("tip", "Cancel restoration"),
 		button,
 	)
 }

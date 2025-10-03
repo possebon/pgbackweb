@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+
 	"github.com/eduardolat/pgbackweb/internal/cron"
 	"github.com/eduardolat/pgbackweb/internal/logger"
 	"github.com/eduardolat/pgbackweb/internal/service"
@@ -16,6 +18,7 @@ func initSchedule(cr *cron.Cron, servs *service.Service) {
 	servs.AuthService.DeleteOldSessions()
 	servs.DatabasesService.TestAllDatabases()
 	servs.DestinationsService.TestAllDestinations()
+	servs.RestorationsService.CleanupStuckRestorations(context.Background())
 
 	/*
 		Schedules
@@ -55,6 +58,15 @@ func initSchedule(cr *cron.Cron, servs *service.Service) {
 	if err != nil {
 		logger.FatalError(
 			"error scheduling destinations tests", logger.KV{"error": err},
+		)
+	}
+
+	err = cr.UpsertJob(uuid.New(), "UTC", "0 * * * *", func() {
+		servs.RestorationsService.CleanupStuckRestorations(context.Background())
+	})
+	if err != nil {
+		logger.FatalError(
+			"error scheduling cleanup of stuck restorations", logger.KV{"error": err},
 		)
 	}
 
