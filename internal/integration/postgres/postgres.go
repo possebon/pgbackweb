@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/eduardolat/pgbackweb/internal/util/strutil"
 	"github.com/orsinium-labs/enum"
@@ -215,6 +217,96 @@ func (c *Client) DumpZip(
 	return reader
 }
 
+// parseDatabaseName extracts the database name from a PostgreSQL connection string.
+// It supports both URL format (postgres://user:pass@host:port/dbname) and
+// key-value format (host=localhost dbname=mydb user=postgres).
+func (Client) parseDatabaseName(connString string) (string, error) {
+	// Try URL format first
+	if strings.HasPrefix(connString, "postgres://") || strings.HasPrefix(connString, "postgresql://") {
+		u, err := url.Parse(connString)
+		if err != nil {
+			return "", fmt.Errorf("error parsing connection string URL: %w", err)
+		}
+		dbName := strings.TrimPrefix(u.Path, "/")
+		if dbName == "" {
+			return "", fmt.Errorf("no database name found in connection string")
+		}
+		return dbName, nil
+	}
+
+	// Try key-value format
+	parts := strings.Fields(connString)
+	for _, part := range parts {
+		kv := strings.SplitN(part, "=", 2)
+		if len(kv) == 2 && kv[0] == "dbname" {
+			return kv[1], nil
+		}
+	}
+
+	return "", fmt.Errorf("no database name found in connection string")
+}
+
+// replaceDatabase replaces the database name in a connection string with a new database name.
+// This is used to connect to the postgres maintenance database instead of the target database.
+func (Client) replaceDatabase(connString, newDBName string) (string, error) {
+	// Try URL format first
+	if strings.HasPrefix(connString, "postgres://") || strings.HasPrefix(connString, "postgresql://") {
+		u, err := url.Parse(connString)
+		if err != nil {
+			return "", fmt.Errorf("error parsing connection string URL: %w", err)
+		}
+		u.Path = "/" + newDBName
+		return u.String(), nil
+	}
+
+	// Try key-value format
+	parts := strings.Fields(connString)
+	var newParts []string
+	foundDBName := false
+	for _, part := range parts {
+		kv := strings.SplitN(part, "=", 2)
+		if len(kv) == 2 && kv[0] == "dbname" {
+			newParts = append(newParts, fmt.Sprintf("dbname=%s", newDBName))
+			foundDBName = true
+		} else {
+			newParts = append(newParts, part)
+		}
+	}
+
+	if !foundDBName {
+		return "", fmt.Errorf("no database name found in connection string")
+	}
+
+	return strings.Join(newParts, " "), nil
+}
+
+// terminateConnections terminates all active connections to a database except the current one.
+// This is necessary before dropping or restoring a database.
+func (c *Client) terminateConnections(version PGVersion, connString, targetDB string) error {
+	// Create connection string to postgres maintenance database
+	maintenanceConnString, err := c.replaceDatabase(connString, "postgres")
+	if err != nil {
+		return fmt.Errorf("error creating maintenance connection string: %w", err)
+	}
+
+	// SQL to terminate all connections to the target database
+	sql := fmt.Sprintf(
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid();",
+		strings.ReplaceAll(targetDB, "'", "''"), // Escape single quotes
+	)
+
+	cmd := exec.Command(version.Value.PSQL, maintenanceConnString, "-c", sql)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf(
+			"error terminating connections to database %s: %s",
+			targetDB, output,
+		)
+	}
+
+	return nil
+}
+
 // RestoreZip downloads or copies the ZIP from the given url or path, unzips it,
 // and runs the psql command to restore the database.
 //
@@ -224,7 +316,7 @@ func (c *Client) DumpZip(
 //   - connString: connection string to the database
 //   - isLocal: whether the ZIP file is local or a URL
 //   - zipURLOrPath: URL or path to the ZIP file
-func (Client) RestoreZip(
+func (c *Client) RestoreZip(
 	version PGVersion, connString string, isLocal bool, zipURLOrPath string,
 ) error {
 	workDir, err := os.MkdirTemp("", "pbw-restore-*")
@@ -263,6 +355,38 @@ func (Client) RestoreZip(
 
 	if _, err := os.Stat(dumpPath); os.IsNotExist(err) {
 		return fmt.Errorf("dump.sql file not found in ZIP file: %s", zipPath)
+	}
+
+	// Check if dump contains DROP DATABASE or CREATE DATABASE statements
+	// If so, we need to terminate connections to the target database first
+	dumpContent, err := os.ReadFile(dumpPath)
+	if err != nil {
+		return fmt.Errorf("error reading dump.sql file: %w", err)
+	}
+
+	dumpStr := string(dumpContent)
+	containsDropDatabase := strings.Contains(dumpStr, "DROP DATABASE")
+	containsCreateDatabase := strings.Contains(dumpStr, "CREATE DATABASE")
+
+	if containsDropDatabase || containsCreateDatabase {
+		// Extract database name from connection string
+		dbName, err := c.parseDatabaseName(connString)
+		if err != nil {
+			return fmt.Errorf("error parsing database name from connection string: %w", err)
+		}
+
+		// Terminate all active connections to the target database
+		if err := c.terminateConnections(version, connString, dbName); err != nil {
+			return fmt.Errorf("error terminating database connections: %w", err)
+		}
+
+		// Connect to postgres maintenance database to run the restore
+		// This prevents the "cannot drop the currently open database" error
+		maintenanceConnString, err := c.replaceDatabase(connString, "postgres")
+		if err != nil {
+			return fmt.Errorf("error creating maintenance connection string: %w", err)
+		}
+		connString = maintenanceConnString
 	}
 
 	cmd = exec.Command(version.Value.PSQL, connString, "-f", dumpPath)
