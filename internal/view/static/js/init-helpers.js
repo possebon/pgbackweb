@@ -68,8 +68,97 @@ export function initHelpers() {
     }
   }
 
+  function handleSlimSelectValidation() {
+    // Handle validation for slim-select hidden elements
+    document.addEventListener('submit', function(e) {
+      const form = e.target;
+
+      // Find all required select elements that are hidden by SlimSelect
+      const hiddenSelects = form.querySelectorAll('select[required][data-id]');
+
+      for (const select of hiddenSelects) {
+        // Skip if the element is inside a hidden Alpine.js template or not visible
+        // Check if element or any parent has display: none or is in Alpine template
+        let isAlpineHidden = false;
+        let checkElement = select;
+        while (checkElement && checkElement !== form) {
+          const style = window.getComputedStyle(checkElement);
+          if (style.display === 'none' && !checkElement.hasAttribute('data-id')) {
+            // It's hidden by Alpine or other means (not by SlimSelect)
+            isAlpineHidden = true;
+            break;
+          }
+          checkElement = checkElement.parentElement;
+        }
+
+        // Only validate if not hidden by Alpine.js
+        if (!isAlpineHidden && (!select.value || select.value === '')) {
+          e.preventDefault();
+
+          // Get the label text for a better error message
+          let fieldLabel = 'This field';
+          const label = form.querySelector(`label[for="${select.id}"]`);
+          if (label) {
+            const labelText = label.textContent.trim();
+            // Remove asterisk if present
+            fieldLabel = labelText.replace('*', '').trim();
+          }
+
+          // Show error notification
+          toaster.error(`${fieldLabel} is required`);
+
+          // Try to focus on the SlimSelect element
+          const slimSelectMain = select.parentElement?.querySelector('.ss-main');
+          if (slimSelectMain) {
+            slimSelectMain.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            slimSelectMain.focus();
+          }
+
+          return false;
+        }
+      }
+    }, true); // Use capture phase to intercept before default validation
+
+    // Also prevent the browser's built-in validation message for hidden selects
+    document.addEventListener('invalid', function(e) {
+      const element = e.target;
+
+      // If it's a hidden select with SlimSelect
+      if (element.tagName === 'SELECT' &&
+          element.hasAttribute('data-id') &&
+          element.offsetParent === null) {
+        e.preventDefault();
+
+        // Get the label text for a better error message
+        let fieldLabel = 'This field';
+        const form = element.closest('form');
+        if (form) {
+          const label = form.querySelector(`label[for="${element.id}"]`);
+          if (label) {
+            const labelText = label.textContent.trim();
+            // Remove asterisk if present
+            fieldLabel = labelText.replace('*', '').trim();
+          }
+        }
+
+        // Show error notification
+        toaster.error(`${fieldLabel} is required`);
+
+        // Try to focus on the SlimSelect element
+        const slimSelectMain = element.parentElement?.querySelector('.ss-main');
+        if (slimSelectMain) {
+          slimSelectMain.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          slimSelectMain.focus();
+        }
+      }
+    }, true);
+  }
+
   window.debounce = debounce;
   window.copyToClipboard = copyToClipboard;
   window.textareaAutoGrow = textareaAutoGrow;
   window.formatJson = formatJson;
+
+  // Initialize SlimSelect validation handler
+  handleSlimSelectValidation();
 }
