@@ -1,26 +1,21 @@
+// Custom modal functions to replace SweetAlert2
+// This file was renamed but kept for compatibility
 export function initSweetAlert2() {
-  // Docs at https://sweetalert2.github.io/#configuration
   const defaultConfig = {
     icon: "info",
     confirmButtonText: "Okay",
     cancelButtonText: "Cancel",
-    customClass: {
-      popup: "rounded-box bg-base-100 text-base-content",
-      confirmButton: "btn btn-primary",
-      denyButton: "btn btn-warning",
-      cancelButton: "btn btn-error",
-    },
   };
 
   async function swalAlert(text) {
-    return await Swal.fire({
+    return await window.Swal.fire({
       ...defaultConfig,
       title: text,
     });
   }
 
   async function swalConfirm(text) {
-    return await Swal.fire({
+    return await window.Swal.fire({
       ...defaultConfig,
       icon: "question",
       title: text,
