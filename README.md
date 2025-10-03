@@ -104,6 +104,12 @@ services:
 You can watch [this youtube video](https://www.youtube.com/watch?v=vf7SLrSO8sw)
 to see how easy it is to set up PG Back Web.
 
+### Windows Docker Desktop Users
+
+If you're running Docker Desktop on Windows and encounter hostname resolution errors
+(e.g., "lookup postgres: no such host"), please refer to the
+[Windows Docker Setup Guide](WINDOWS_DOCKER_SETUP.md) for detailed troubleshooting steps.
+
 ## Configuration
 
 You only need to configure the following environment variables:
