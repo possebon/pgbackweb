@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/eduardolat/pgbackweb/internal/util/strutil"
 	"github.com/orsinium-labs/enum"
@@ -70,6 +72,46 @@ func New() *Client {
 	return &Client{}
 }
 
+// addConnectionParams adds keepalive and timeout parameters to a PostgreSQL
+// connection string to prevent idle connections. This is especially important
+// for fast backups where connections may be left idle.
+func (Client) addConnectionParams(connString string) string {
+	// Parse the connection string to add parameters safely
+	parsedURL, err := url.Parse(connString)
+	if err != nil {
+		// If parsing fails, try to append parameters as a query string
+		separator := "?"
+		if strings.Contains(connString, "?") {
+			separator = "&"
+		}
+		return connString + separator +
+			"keepalives=1&keepalives_idle=30&keepalives_interval=10&keepalives_count=5&connect_timeout=10"
+	}
+
+	// Get existing query parameters
+	query := parsedURL.Query()
+
+	// Add keepalive parameters if not already present
+	if !query.Has("keepalives") {
+		query.Set("keepalives", "1")
+	}
+	if !query.Has("keepalives_idle") {
+		query.Set("keepalives_idle", "30")
+	}
+	if !query.Has("keepalives_interval") {
+		query.Set("keepalives_interval", "10")
+	}
+	if !query.Has("keepalives_count") {
+		query.Set("keepalives_count", "5")
+	}
+	if !query.Has("connect_timeout") {
+		query.Set("connect_timeout", "10")
+	}
+
+	parsedURL.RawQuery = query.Encode()
+	return parsedURL.String()
+}
+
 // ParseVersion returns the PGVersion enum member for the given PostgreSQL
 // version as a string.
 func (Client) ParseVersion(version string) (PGVersion, error) {
@@ -92,8 +134,10 @@ func (Client) ParseVersion(version string) (PGVersion, error) {
 }
 
 // Test tests the connection to the PostgreSQL database
-func (Client) Test(version PGVersion, connString string) error {
-	cmd := exec.Command(version.Value.PSQL, connString, "-c", "SELECT 1;")
+func (c *Client) Test(version PGVersion, connString string) error {
+	// Add connection keepalive parameters to prevent idle connections
+	connStringWithParams := c.addConnectionParams(connString)
+	cmd := exec.Command(version.Value.PSQL, connStringWithParams, "-c", "SELECT 1;")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf(
@@ -139,7 +183,7 @@ type DumpParams struct {
 
 // Dump runs the pg_dump command with the given parameters. It returns the SQL
 // dump as an io.Reader.
-func (Client) Dump(
+func (c *Client) Dump(
 	version PGVersion, connString string, params ...DumpParams,
 ) io.Reader {
 	pickedParams := DumpParams{}
@@ -147,7 +191,10 @@ func (Client) Dump(
 		pickedParams = params[0]
 	}
 
-	args := []string{connString}
+	// Add connection keepalive parameters to prevent idle connections
+	connStringWithParams := c.addConnectionParams(connString)
+
+	args := []string{connStringWithParams}
 	if pickedParams.DataOnly {
 		args = append(args, "--data-only")
 	}
@@ -224,7 +271,7 @@ func (c *Client) DumpZip(
 //   - connString: connection string to the database
 //   - isLocal: whether the ZIP file is local or a URL
 //   - zipURLOrPath: URL or path to the ZIP file
-func (Client) RestoreZip(
+func (c *Client) RestoreZip(
 	version PGVersion, connString string, isLocal bool, zipURLOrPath string,
 ) error {
 	workDir, err := os.MkdirTemp("", "pbw-restore-*")
@@ -265,7 +312,9 @@ func (Client) RestoreZip(
 		return fmt.Errorf("dump.sql file not found in ZIP file: %s", zipPath)
 	}
 
-	cmd = exec.Command(version.Value.PSQL, connString, "-f", dumpPath)
+	// Add connection keepalive parameters to prevent idle connections
+	connStringWithParams := c.addConnectionParams(connString)
+	cmd = exec.Command(version.Value.PSQL, connStringWithParams, "-f", dumpPath)
 	output, err = cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf(
