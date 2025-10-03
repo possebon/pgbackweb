@@ -52,6 +52,12 @@ func (Client) LocalDelete(relativeFilePath string) error {
 
 	err := os.Remove(fullPath)
 	if err != nil {
+		// If file doesn't exist, consider it a successful deletion
+		// This handles cases where the file was already deleted manually
+		// or the database entry is orphaned
+		if os.IsNotExist(err) {
+			return nil
+		}
 		return fmt.Errorf("failed to delete file %s: %w", fullPath, err)
 	}
 

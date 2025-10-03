@@ -12,21 +12,39 @@ func (s *Service) SoftDeleteExpiredExecutions() {
 	expiredExecutions, err := s.dbgen.ExecutionsServiceGetExpiredExecutions(ctx)
 	if err != nil {
 		logger.Error(
-			"error soft deleting expired executions",
+			"error getting expired executions",
 			logger.KV{"error": err},
 		)
 		return
 	}
 
-	for _, execution := range expiredExecutions {
-		if err := s.SoftDeleteExecution(ctx, execution.ID); err != nil {
-			logger.Error(
-				"error soft deleting expired executions",
-				logger.KV{"id": execution.ID.String(), "error": err},
-			)
-			return
-		}
+	if len(expiredExecutions) == 0 {
+		logger.Info("no expired executions to delete")
+		return
 	}
 
-	logger.Info("expired executions soft deleted")
+	successCount := 0
+	errorCount := 0
+
+	for _, execution := range expiredExecutions {
+		if err := s.SoftDeleteExecution(ctx, execution.ID); err != nil {
+			errorCount++
+			logger.Error(
+				"error soft deleting expired execution",
+				logger.KV{"id": execution.ID.String(), "error": err},
+			)
+			// Continue processing other executions instead of stopping
+			continue
+		}
+		successCount++
+	}
+
+	logger.Info(
+		"expired executions cleanup completed",
+		logger.KV{
+			"total":   len(expiredExecutions),
+			"success": successCount,
+			"errors":  errorCount,
+		},
+	)
 }
