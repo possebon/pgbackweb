@@ -153,7 +153,7 @@ func (s *Service) RunExecution(ctx context.Context, backupID uuid.UUID) error {
 		"backup_id":    backupID.String(),
 		"execution_id": ex.ID.String(),
 	})
-	return updateExec(dbgen.ExecutionsServiceUpdateExecutionParams{
+	err = updateExec(dbgen.ExecutionsServiceUpdateExecutionParams{
 		ID:         ex.ID,
 		Status:     sql.NullString{Valid: true, String: "success"},
 		Message:    sql.NullString{Valid: true, String: "Backup created successfully"},
@@ -161,4 +161,13 @@ func (s *Service) RunExecution(ctx context.Context, backupID uuid.UUID) error {
 		FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 		FileSize:   sql.NullInt64{Valid: true, Int64: fileSize},
 	})
+	if err != nil {
+		logger.Error("failed to update execution status to success", logger.KV{
+			"backup_id":    backupID.String(),
+			"execution_id": ex.ID.String(),
+			"error":        err.Error(),
+		})
+		return err
+	}
+	return nil
 }

@@ -146,10 +146,19 @@ func (s *Service) RunRestoration(
 		"restoration_id": res.ID.String(),
 		"execution_id":   executionID.String(),
 	})
-	return updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
+	err = updateRes(dbgen.RestorationsServiceUpdateRestorationParams{
 		ID:         res.ID,
 		Status:     sql.NullString{Valid: true, String: "success"},
 		Message:    sql.NullString{Valid: true, String: "Backup restored successfully"},
 		FinishedAt: sql.NullTime{Valid: true, Time: time.Now()},
 	})
+	if err != nil {
+		logger.Error("failed to update restoration status to success", logger.KV{
+			"restoration_id": res.ID.String(),
+			"execution_id":   executionID.String(),
+			"error":          err.Error(),
+		})
+		return err
+	}
+	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/eduardolat/pgbackweb/internal/database/dbgen"
+	"github.com/eduardolat/pgbackweb/internal/logger"
 	"github.com/eduardolat/pgbackweb/internal/util/echoutil"
 	"github.com/eduardolat/pgbackweb/internal/validate"
 	"github.com/eduardolat/pgbackweb/internal/view/web/component"
@@ -63,7 +64,7 @@ func (h *handlers) restoreExecutionHandler(c echo.Context) error {
 
 	go func() {
 		ctx := context.Background()
-		_ = h.servs.RestorationsService.RunRestoration(
+		err := h.servs.RestorationsService.RunRestoration(
 			ctx,
 			formData.ExecutionID,
 			uuid.NullUUID{
@@ -72,6 +73,13 @@ func (h *handlers) restoreExecutionHandler(c echo.Context) error {
 			},
 			formData.ConnString,
 		)
+		if err != nil {
+			// Error is already logged in RunRestoration, but we log here too for visibility
+			logger.Error("restoration process failed", logger.KV{
+				"execution_id": formData.ExecutionID.String(),
+				"error":        err.Error(),
+			})
+		}
 	}()
 
 	return respondhtmx.ToastSuccess(
